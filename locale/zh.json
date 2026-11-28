@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "全局提示词",
+    "description": "管理当前 profile 下所有工作区都会使用的提示词。"
+  }
+}

@@ -1,0 +1,4 @@
+- insert:
+    - id: local-global-prompts
+      name: '@local/dsh-global-prompts'
+      config: {}

@@ -10,6 +10,8 @@ A global prompt library for DeepSeek Harness. It manages prompts that every work
 - Write, create, edit, and delete multiple prompts.
 - A master switch plus an individual switch per prompt; disabling keeps the content.
 - Per-workspace scoping: a prompt applies to every workspace by default, or only to the workspaces you select. A conversation receives only the prompts that apply to its workspace.
+- The panel shows the assembled system prompt read-only, and each workspace can enable or disable the Harness built-in prompt. It is enabled everywhere by default and has no global switch.
+- Disabling the built-in prompt for one workspace leaves only this plugin's prompts for that workspace and omits the other sections and the runtime context. Presets that enable DSH's complete system-prompt mode keep their complete prompt, because DSH restores it after the assembly waterfall.
 - Import UTF-8 `.md` / `.markdown` files, multiple at once. Each file becomes one prompt, and imported prompts start disabled.
 - Reorder prompts; enabled prompts are composed in list order.
 - Saved through DSH's own configuration system, so it survives restarts and does not depend on browser storage.
@@ -17,9 +19,11 @@ A global prompt library for DeepSeek Harness. It manages prompts that every work
 
 The “Preview workspace” selector above the list only filters the display, so you can check which prompts a workspace receives without changing anything.
 
+The “Harness system prompt” card shows the assembled global part read-only; session-level runtime context and preset differences are not included, and this plugin's prompts appear at the end. Whether a workspace receives it is decided only by the per-workspace “Enable Harness prompts” switches below the card; there is no global switch. Changes affect later requests only.
+
 ## How it works
 
-- The Host half registers one profile-level system-prompt section (the fallback for agents without a workspace binding) and one scoped section per agent, so workspace-scoped text follows the session's workspace within the durable workspace registry.
+- The Host half registers one profile-level system-prompt section (the fallback for agents without a workspace binding) and one scoped section per agent, so workspace-scoped text follows the session's workspace within the durable workspace registry; a per-agent assembly-waterfall listener drops the other sections and the runtime context for a workspace that opted out of the built-in prompt.
 - The profile-level fallback never contains workspace-scoped prompts.
 - The authenticated settings API uses native DSH Connection admission and owner checks, not a plugin-owned token.
 - Every change goes through `configEditor.edit`, so the plugin never rewrites the user's profile patch by hand.

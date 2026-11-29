@@ -49,7 +49,7 @@ function readJson(request) {
 }
 
 /** Reuse the Host's authenticated browser admission; no standalone token or CORS surface. */
-export function createHttpHandler(service, connection) {
+export function createHttpHandler(service, connection, options = {}) {
   return async (request, response) => {
     try {
       const admission = connection.admit(request);
@@ -63,7 +63,12 @@ export function createHttpHandler(service, connection) {
       }
       if (request.method === 'GET') {
         const listed = await service.dispatch({ action: 'list' });
-        json(response, 200, { ok: true, state: listed.state, workspaces: listed.workspaces ?? [], writable: service.writable(), scope: 'profile', limits: LIMITS });
+        const harness = options.harness === undefined ? undefined : await options.harness();
+        json(response, 200, {
+          ok: true, state: listed.state, workspaces: listed.workspaces ?? [],
+          ...(harness === undefined ? {} : { harness }),
+          writable: service.writable(), scope: 'profile', limits: LIMITS,
+        });
         return;
       }
       if (request.method !== 'POST') {

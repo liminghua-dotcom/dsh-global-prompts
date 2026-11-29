@@ -21,6 +21,13 @@ function fixture(options = {}) {
     systemPrompt: {
       getSectionOrder: () => 10200,
       section(section) { sections.push(section); return () => sections.splice(sections.indexOf(section), 1); },
+      async assemble() {
+        return {
+          sections: [{ name: 'harness:identity', text: 'Harness identity.' }],
+          contexts: [],
+          variables: {},
+        };
+      },
     },
     tools: { register(tool) { tools.push(tool); return () => tools.splice(tools.indexOf(tool), 1); } },
     webServer: { register(route) { routes.push(route); return () => routes.splice(routes.indexOf(route), 1); } },
@@ -48,20 +55,33 @@ function fixture(options = {}) {
 /** A stand-in Agent exposing just the members the per-agent wiring touches. */
 function fakeAgent(id, sessionId) {
   const scoped = [];
+  const listeners = new Map();
   const agent = {
     id,
     session: { id: sessionId },
     ctx: {
       systemPrompt: { section(section) { scoped.push(section); return () => scoped.splice(scoped.indexOf(section), 1); } },
       effect(factory) { const dispose = factory(); return dispose; },
+      on(event, listener) {
+        const list = listeners.get(event) ?? [];
+        list.push(listener);
+        listeners.set(event, list);
+        return () => { listeners.set(event, (listeners.get(event) ?? []).filter(entry => entry !== listener)); };
+      },
     },
   };
-  return { agent, scoped };
+  return { agent, scoped, listeners };
+}
+
+/** Run the agent's assemble waterfall listener against a fake base assembly. */
+async function runWaterfall(listener, sections = [{ name: 'harness:identity', text: 'Harness identity.' }]) {
+  const base = { sections, contexts: [{ name: 'cwd', text: 'cwd: /x' }], variables: {} };
+  return listener(base, {}, async () => base);
 }
 
 test('the official schema creates a live state reference with valid empty defaults', () => {
   const config = Config({});
-  assert.deepEqual(config.state.get(), { revision: 0, enabled: true, prompts: [] });
+  assert.deepEqual(config.state.get(), { revision: 0, enabled: true, prompts: [], harnessDisabled: [] });
   assert.throws(() => Config({ state: { revision: -1 } }));
 });
 
@@ -126,6 +146,36 @@ test('the fallback section never leaks workspace-scoped prompts', () => {
   host.dispose();
 });
 
+test('the built-in prompt is shown read-only and toggled per workspace, never globally', async () => {
+  const cat = fakeAgent('agent-cat', 'session-cat');
+  const registry = { list: () => [{ id: 'ws_cat', title: 'cat', path: 'C:/cat', sessionIds: ['session-cat'] }] };
+  const host = fixture({ agents: [cat.agent], registry });
+  const tool = host.tools[0];
+  const listed = await tool.execute({ action: 'list' });
+  assert.deepEqual(listed.state.harnessDisabled, []);
+  assert.deepEqual(listed.workspaces, [{ id: 'ws_cat', title: 'cat', path: 'C:/cat' }]);
+  // Enabled by default: the waterfall listener leaves the full prompt alone.
+  const listener = cat.listeners.get('system-prompt/assemble')[0];
+  assert.equal(typeof listener, 'function');
+  const enabled = await runWaterfall(listener);
+  assert.equal(enabled.sections.length, 1);
+  assert.equal(enabled.contexts.length, 1);
+  // Disable it for the workspace: only this plugin's section survives.
+  const disabled = await tool.execute({ action: 'set_harness', expectedRevision: 0, workspaceId: 'ws_cat', enabled: false });
+  assert.equal(disabled.ok, true);
+  assert.deepEqual(disabled.state.harnessDisabled, ['ws_cat']);
+  const suppressed = await runWaterfall(listener);
+  assert.deepEqual(suppressed.sections, []);
+  assert.deepEqual(suppressed.contexts, []);
+  // Re-enable restores the default.
+  const restored = await tool.execute({ action: 'set_harness', expectedRevision: 1, workspaceId: 'ws_cat', enabled: true });
+  assert.deepEqual(restored.state.harnessDisabled, []);
+  assert.equal((await runWaterfall(listener)).sections.length, 1);
+  const unknown = await tool.execute({ action: 'set_harness', expectedRevision: 2, workspaceId: 'ws_unknown', enabled: false });
+  assert.equal(unknown.error.code, 'WORKSPACE_UNKNOWN');
+  host.dispose();
+});
+
 async function apiFixture(t) {
   let state = structuredClone(INITIAL_STATE);
   const service = new GlobalPromptsService({
@@ -141,7 +191,12 @@ async function apiFixture(t) {
         ? { peer: { principal: { kind: 'guest' } } }
         : { rejection: 401 },
   };
-  const server = createServer(createHttpHandler(service, connection));
+  const server = createServer(createHttpHandler(service, connection, {
+    harness: async () => {
+      const text = 'Harness identity.\n\n## Rules\n\nBe precise.';
+      return { text, characters: text.length, sections: 2, source: 'global-assembly' };
+    },
+  }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const url = 'http://127.0.0.1:' + server.address().port + API_PATH;
@@ -167,6 +222,9 @@ test('HTTP reads require native admission and owner authority', async t => {
   assert.equal(owner.cache, 'no-store');
   assert.equal(owner.value.scope, 'profile');
   assert.equal(owner.value.writable, true);
+  assert.equal(owner.value.harness.source, 'global-assembly');
+  assert.match(owner.value.harness.text, /Harness identity\./);
+  assert.equal(owner.value.harness.characters, owner.value.harness.text.length);
 });
 
 test('HTTP validates method, content type, UTF-8 and body size before mutation', async t => {

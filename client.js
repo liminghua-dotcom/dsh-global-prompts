@@ -12,6 +12,17 @@ window.__ModuleLoader__.load({
       scope: "当前 profile 的所有工作区",
       otherProfiles: "其他 profile 独立管理",
       enabledCount: "已启用 {count} / {total}",
+      harnessTitle: "Harness 系统提示词",
+      harnessDescription: "这是当前 profile 组装出的系统提示词全局部分，不含会话级上下文与预设差异；本插件附加的全局提示词位于末尾。",
+      harnessTiming: "修改仅在新建会话或下一次请求时生效；正在发送的请求不受影响。",
+      harnessSnapshot: "显示最近一次加载的组装结果。",
+      harnessText: "查看提示词原文",
+      harnessUnavailable: "当前无法获取 Harness 系统提示词。",
+      harnessEmpty: "当前组装结果为空。",
+      harnessRefresh: "刷新",
+      harnessWorkspaces: "工作区 Harness 提示词",
+      harnessEnabled: "启用 Harness 提示词",
+      harnessDisabled: "已关闭：该工作区只发送本插件提示词",
       masterSwitch: "启用全局提示词",
       masterHelp: "关闭后会保留提示词，但不会在模型请求中使用。",
       newPrompt: "新建提示词",
@@ -79,6 +90,17 @@ window.__ModuleLoader__.load({
       scope: "All workspaces in the current profile",
       otherProfiles: "Other profiles are independent",
       enabledCount: "{count} enabled / {total}",
+      harnessTitle: "Harness system prompt",
+      harnessDescription: "This is the global part of the system prompt assembled for the current profile. It excludes session context and preset differences; this plugin's global prompts are appended at the end.",
+      harnessTiming: "Changes take effect for new sessions or the next request; requests already being sent are unaffected.",
+      harnessSnapshot: "Shows the most recently loaded assembly.",
+      harnessText: "View prompt text",
+      harnessUnavailable: "The Harness system prompt is currently unavailable.",
+      harnessEmpty: "The current assembly is empty.",
+      harnessRefresh: "Refresh",
+      harnessWorkspaces: "Harness prompts by workspace",
+      harnessEnabled: "Enable Harness prompts",
+      harnessDisabled: "Disabled: this workspace sends only this plugin's prompts",
       masterSwitch: "Enable global prompts",
       masterHelp: "When off, prompts stay saved but are not used in model requests.",
       newPrompt: "New prompt",
@@ -213,7 +235,9 @@ window.__ModuleLoader__.load({
       .dsh-global-prompts__switch:focus-visible,
       .dsh-global-prompts__input:focus-visible,
       .dsh-global-prompts__textarea:focus-visible,
-      .dsh-global-prompts__check input:focus-visible {
+      .dsh-global-prompts__check input:focus-visible,
+      .dsh-global-prompts__harness-summary:focus-visible,
+      .dsh-global-prompts__harness-text:focus-visible {
         outline: 2px solid var(--dsw-alias-brand-primary);
         outline-offset: 2px;
       }
@@ -469,6 +493,99 @@ window.__ModuleLoader__.load({
         font-size: 12px;
         line-height: 1.5;
       }
+      .dsh-global-prompts__harness {
+        min-width: 0;
+        margin: 18px 0;
+        padding: 16px;
+        border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 6px;
+        background: var(--dsw-alias-bg-layer-1);
+      }
+      .dsh-global-prompts__harness-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .dsh-global-prompts__harness-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.4;
+      }
+      .dsh-global-prompts__harness-meta {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+      }
+      .dsh-global-prompts__harness-details {
+        margin-top: 12px;
+      }
+      .dsh-global-prompts__harness-summary {
+        width: fit-content;
+        max-width: 100%;
+        color: var(--dsw-alias-label-primary);
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .dsh-global-prompts__harness-text {
+        max-height: 240px;
+        margin: 10px 0 0;
+        padding: 12px;
+        overflow: auto;
+        border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 5px;
+        background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-primary);
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-size: 12px;
+        line-height: 1.55;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .dsh-global-prompts__harness-error {
+        margin-top: 12px;
+        color: var(--dsw-alias-state-error-primary);
+        font-size: 13px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .dsh-global-prompts__harness-workspaces {
+        margin-top: 18px;
+        padding-top: 15px;
+        border-top: 1px solid var(--dsw-alias-border-l1);
+      }
+      .dsh-global-prompts__harness-workspace-title {
+        margin: 0 0 4px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .dsh-global-prompts__harness-workspace {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 0;
+      }
+      .dsh-global-prompts__harness-workspace + .dsh-global-prompts__harness-workspace {
+        border-top: 1px solid var(--dsw-alias-border-l1);
+      }
+      .dsh-global-prompts__harness-workspace-copy {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .dsh-global-prompts__harness-workspace-name {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 550;
+      }
+      .dsh-global-prompts__harness-disabled {
+        margin: 6px 0 0;
+        color: var(--dsw-alias-state-warn-primary);
+        font-size: 12px;
+        line-height: 1.45;
+      }
       .dsh-global-prompts__preview {
         display: flex;
         flex-wrap: wrap;
@@ -604,9 +721,18 @@ window.__ModuleLoader__.load({
     function normalizeState(state, meta) {
       const source = state && typeof state === "object" ? state : {};
       const envelope = meta && typeof meta === "object" ? meta : {};
+      const harness = envelope.harness && typeof envelope.harness === "object" ? envelope.harness : {};
       return {
         revision: Number.isInteger(source.revision) ? source.revision : 0,
         enabled: source.enabled !== false,
+        harnessDisabled: Array.isArray(source.harnessDisabled) ? source.harnessDisabled.filter((id) => typeof id === "string") : [],
+        harness: {
+          text: typeof harness.text === "string" ? harness.text : "",
+          characters: Number.isInteger(harness.characters) ? harness.characters : typeof harness.text === "string" ? harness.text.length : 0,
+          sections: Number.isInteger(harness.sections) ? harness.sections : 0,
+          source: harness.source === "global-assembly" ? "global-assembly" : "unavailable",
+          error: typeof harness.error === "string" ? harness.error : ""
+        },
         prompts: Array.isArray(source.prompts) ? source.prompts.map((prompt) => ({
           id: String(prompt && prompt.id != null ? prompt.id : ""),
           title: String(prompt && prompt.title != null ? prompt.title : ""),
@@ -841,6 +967,14 @@ window.__ModuleLoader__.load({
         await mutate("set_enabled", { enabled: !state.enabled }, "updated");
       }
 
+      async function onHarnessToggle(workspace) {
+        if (!state || draft) return;
+        await mutate("set_harness", {
+          workspaceId: workspace.id,
+          enabled: state.harnessDisabled.includes(workspace.id)
+        }, "updated");
+      }
+
       async function onMove(prompt, direction) {
         await mutate("move", { id: prompt.id, direction }, "moved");
       }
@@ -1006,6 +1140,51 @@ window.__ModuleLoader__.load({
               disabled: Boolean(busy),
               onClick: () => loadLatest(true)
             }, h(Glyph, { name: "refresh", size: 14 }), t("reloadNow"))
+          )
+        ) : null,
+        state ? h("section", {
+          className: "dsh-global-prompts__harness",
+          "aria-labelledby": editorId + "-harness-title"
+        },
+          h("div", { className: "dsh-global-prompts__harness-header" },
+            h("h2", { id: editorId + "-harness-title", className: "dsh-global-prompts__harness-title" }, t("harnessTitle")),
+            h("span", { className: "dsh-global-prompts__harness-meta" }, String(state.harness.characters) + " " + t("characters")),
+            h("button", {
+              type: "button",
+              className: "dsh-global-prompts__button dsh-global-prompts__button--quiet",
+              disabled: Boolean(busy),
+              onClick: requestReload
+            }, h(Glyph, { name: "refresh", size: 14 }), state.harness.error || state.harness.source === "unavailable" ? t("retry") : t("harnessRefresh"))
+          ),
+          h("p", { className: "dsh-global-prompts__muted" }, t("harnessDescription")),
+          h("p", { className: "dsh-global-prompts__muted" }, t("harnessTiming")),
+          h("p", { className: "dsh-global-prompts__muted" }, t("harnessSnapshot")),
+          state.harness.source === "unavailable" ? h("p", { className: "dsh-global-prompts__muted", role: "status" }, t("harnessUnavailable")) : null,
+          state.harness.error ? h("p", { className: "dsh-global-prompts__harness-error", role: "alert" }, state.harness.error) : null,
+          state.harness.source === "global-assembly" || state.harness.text ? h("details", { className: "dsh-global-prompts__harness-details" },
+            h("summary", { className: "dsh-global-prompts__harness-summary" }, t("harnessText")),
+            h("pre", {
+              className: "dsh-global-prompts__harness-text",
+              tabIndex: 0,
+              "aria-label": t("harnessTitle")
+            }, state.harness.text || t("harnessEmpty"))
+          ) : null,
+          h("section", { className: "dsh-global-prompts__harness-workspaces", "aria-labelledby": editorId + "-harness-workspaces" },
+            h("h3", { id: editorId + "-harness-workspaces", className: "dsh-global-prompts__harness-workspace-title" }, t("harnessWorkspaces")),
+            workspaces.length ? workspaces.map((workspace) => h("div", { className: "dsh-global-prompts__harness-workspace", key: workspace.id },
+              h("div", { className: "dsh-global-prompts__harness-workspace-copy" },
+                h("h4", { className: "dsh-global-prompts__harness-workspace-name" }, workspace.title),
+                workspace.path ? h("span", { className: "dsh-global-prompts__workspace-path" }, workspace.path) : null,
+                h("p", { className: "dsh-global-prompts__muted" }, t("harnessEnabled")),
+                state.harnessDisabled.includes(workspace.id) ? h("p", { className: "dsh-global-prompts__harness-disabled" }, t("harnessDisabled")) : null
+              ),
+              h(PromptSwitch, {
+                checked: !state.harnessDisabled.includes(workspace.id),
+                disabled: controlsDisabled,
+                label: workspace.title + ": " + t("harnessEnabled"),
+                onChange: () => onHarnessToggle(workspace)
+              })
+            )) : h("p", { className: "dsh-global-prompts__muted" }, t("noWorkspaces"))
           )
         ) : null,
         state ? h("section", { className: "dsh-global-prompts__summary", "data-dsh-part": "summary" },

@@ -120,7 +120,7 @@ test('serialized simultaneous edits recheck the latest persisted revision', asyn
 test('a failed persistence operation does not report a save or change state', async () => {
   const { service } = memoryService(INITIAL_STATE, true);
   await assert.rejects(service.dispatch({ action: 'save', expectedRevision: 0, title: 'Lost', content: 'No write' }), /Disk unavailable/);
-  assert.deepEqual(service.snapshot(), { revision: 0, enabled: true, prompts: [] });
+  assert.deepEqual(service.snapshot(), { revision: 0, enabled: true, prompts: [], harnessDisabled: [] });
 });
 
 test('saved invalid data, duplicated ids, NUL content and invalid booleans fail loudly', () => {

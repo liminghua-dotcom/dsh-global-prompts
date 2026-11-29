@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 export const LIMITS = Object.freeze({ maxPrompts: 32, maxContentBytes: 65536, maxTotalBytes: 262144 });
-export const INITIAL_STATE = Object.freeze({ revision: 0, enabled: true, prompts: Object.freeze([]) });
+export const INITIAL_STATE = Object.freeze({ revision: 0, enabled: true, prompts: Object.freeze([]), harnessDisabled: Object.freeze([]) });
 export const SECTION_NAME = 'local:global-prompts';
 
 export class PromptError extends Error {
@@ -49,6 +49,13 @@ function workspaceIds(value) {
   return [...seen];
 }
 
+function workspaceId(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 200 || /[\u0000-\u001f\u007f]/u.test(value)) {
+    fail('INVALID_WORKSPACES', 'A workspace id must be nonempty printable text.');
+  }
+  return value;
+}
+
 /** Validate persisted state before using it. Malformed state never silently becomes an empty library. */
 export function validateState(value = INITIAL_STATE) {
   if (!object(value) || !Number.isSafeInteger(value.revision) || value.revision < 0 || typeof value.enabled !== 'boolean' || !Array.isArray(value.prompts)) {
@@ -72,7 +79,7 @@ export function validateState(value = INITIAL_STATE) {
     };
   });
   if (bytes > LIMITS.maxTotalBytes) fail('TOO_LARGE', `Combined prompt content exceeds ${LIMITS.maxTotalBytes} UTF-8 bytes.`);
-  return { revision: value.revision, enabled: value.enabled, prompts };
+  return { revision: value.revision, enabled: value.enabled, prompts, harnessDisabled: workspaceIds(value.harnessDisabled) };
 }
 
 function sourceFilename(name) {
@@ -108,8 +115,16 @@ export function transition(current, request, makeId = randomUUID) {
     return at;
   };
   let enabled = state.enabled;
+  let harnessDisabled = [...state.harnessDisabled];
   switch (request.action) {
     case 'set_enabled': enabled = boolean(request.enabled, 'enabled'); break;
+    case 'set_harness': {
+      const workspace = workspaceId(request.workspaceId);
+      const next = boolean(request.enabled, 'enabled');
+      harnessDisabled = harnessDisabled.filter(entry => entry !== workspace);
+      if (!next) harnessDisabled.push(workspace);
+      break;
+    }
     case 'save': {
       const at = request.id === undefined ? -1 : index();
       const previous = at < 0 ? undefined : prompts[at];
@@ -142,9 +157,11 @@ export function transition(current, request, makeId = randomUUID) {
     }
     default: fail('INVALID_ACTION', 'Unknown global prompt operation.');
   }
-  const candidate = validateState({ revision: state.revision + 1, enabled, prompts });
+  const candidate = validateState({ revision: state.revision + 1, enabled, prompts, harnessDisabled });
   // Idempotent switches and boundary moves do not invalidate other open editors.
-  if (candidate.enabled === state.enabled && JSON.stringify(candidate.prompts) === JSON.stringify(state.prompts)) return state;
+  if (candidate.enabled === state.enabled
+    && JSON.stringify(candidate.prompts) === JSON.stringify(state.prompts)
+    && JSON.stringify(candidate.harnessDisabled) === JSON.stringify(state.harnessDisabled)) return state;
   return candidate;
 }
 
@@ -166,9 +183,30 @@ export function renderGlobalPrompt(current, workspaceId) {
     + prompts.map(p => `## ${p.title}\n\n${p.content}`).join('\n\n');
 }
 
+/** Render an assembled prompt for display: resolve known variables, drop empty sections. */
+export function renderAssemblyText(assembly) {
+  const variables = assembly?.variables ?? {};
+  const interpolate = (text, flag) => {
+    if (flag === false) return text;
+    return text.replace(/\{\{([a-z][a-z0-9_]*)\}\}/gu, (match, name) => (
+      Object.hasOwn(variables, name) && variables[name] !== undefined ? variables[name] : match
+    ));
+  };
+  return (assembly?.sections ?? [])
+    .map(section => interpolate(section.text, section.interpolate))
+    .filter(text => text.length > 0)
+    .join('\n\n');
+}
+
+/** The Harness prompt is enabled in a workspace unless that workspace opted out. */
+export function harnessEnabledIn(state, workspaceId) {
+  return !validateState(state).harnessDisabled.includes(workspaceId);
+}
+
 export function summarizeState(state) {
   return {
     revision: state.revision, enabled: state.enabled,
+    harnessDisabled: state.harnessDisabled,
     activeCount: state.enabled ? state.prompts.filter(p => p.enabled).length : 0,
     prompts: state.prompts.map(({ content, ...p }) => ({ ...p, characters: content.length, bytes: Buffer.byteLength(content, 'utf8') })),
   };
@@ -203,6 +241,11 @@ export class GlobalPromptsService {
         if (unknown.length > 0) fail('WORKSPACE_UNKNOWN', `Unknown workspace: ${unknown.join(', ')}.`, 400);
       }
     }
+    if (request.action === 'set_harness') {
+      const known = this.knownWorkspaces();
+      const workspace = workspaceId(request.workspaceId);
+      if (known !== undefined && !known.includes(workspace)) fail('WORKSPACE_UNKNOWN', `Unknown workspace: ${workspace}.`, 400);
+    }
     const task = this.#queue.then(async () => {
       await this.persist(current => transition(current, request));
       return { ok: true, state: this.snapshot(), workspaces: this.workspaces() };
@@ -219,18 +262,19 @@ export function createPromptTool(service) {
     parameters: {
       type: 'object', required: ['action'], additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['list', 'get', 'save', 'toggle', 'set_enabled', 'delete', 'import', 'move'] },
+        action: { type: 'string', enum: ['list', 'get', 'save', 'toggle', 'set_enabled', 'delete', 'import', 'move', 'set_harness'] },
         expectedRevision: { type: 'integer', minimum: 0, description: 'Required for every mutation; use the revision returned by list.' },
         id: { type: 'string', description: 'Prompt id for get, update, toggle, delete or move; omit to create with save.' },
         title: { type: 'string', description: 'One-line title for save, at most 120 characters.' },
         content: { type: 'string', description: 'Full prompt text for save, at most 64 KiB UTF-8.' },
-        enabled: { type: 'boolean', description: 'Required for toggle/set_enabled. New saves default to false. Import only accepts false.' },
+        enabled: { type: 'boolean', description: 'Required for toggle/set_enabled. New saves default to false. Import only accepts false. For set_harness it is whether the built-in prompt stays enabled in workspaceId.' },
         source: { type: 'string', description: 'Optional source filename for save.' },
         direction: { type: 'string', enum: ['up', 'down'], description: 'Required for move.' },
         workspaces: {
           type: 'array', description: 'Workspace ids this prompt applies to (save only). Omit or send [] for every workspace.',
           items: { type: 'string' },
         },
+        workspaceId: { type: 'string', description: 'Required for set_harness: the workspace whose built-in prompt switch changes.' },
         files: {
           type: 'array', description: 'Required for import; .md/.markdown text files, at most 32 prompts in the library.',
           items: { type: 'object', required: ['name', 'content'], additionalProperties: false, properties: { name: { type: 'string' }, content: { type: 'string' } } },

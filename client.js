@@ -1094,7 +1094,7 @@ window.__ModuleLoader__.load({
       }
 
       function onDragLeave(event) {
-        if (!dragHasFiles(event)) return;
+        if (!dragging) return;
         dragDepth.current = Math.max(0, dragDepth.current - 1);
         if (dragDepth.current === 0) setDragging(false);
       }

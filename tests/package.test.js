@@ -37,4 +37,8 @@ test('the Client module uses only React and profile-owned authenticated requests
   assert.ok(source.includes('"X-DSH-Global-Prompts": "1"'));
   assert.ok(source.includes('credentials: "same-origin"'));
   assert.ok(!/localStorage|dangerouslySetInnerHTML|document\.body|createRoot\(/u.test(source));
+  // Markdown import: one shared pipeline for the picker and drag-and-drop.
+  assert.ok(source.includes('async function importEntries(files)'));
+  assert.ok(source.includes('onDragEnter') && source.includes('onDragOver') && source.includes('onDrop'));
+  assert.ok(source.includes('type: "file"') && source.includes('multiple: true'));
 });

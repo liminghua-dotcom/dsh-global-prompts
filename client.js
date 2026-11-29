@@ -58,6 +58,8 @@ window.__ModuleLoader__.load({
       saving: "正在保存…",
       loading: "正在加载…",
       importing: "正在导入…",
+      dropHint: "松开即可导入 Markdown 文件",
+      finishEditingFirst: "请先保存或取消当前编辑，再导入文件。",
       saved: "已保存。",
       imported: "已导入提示词。",
       updated: "已更新。",
@@ -136,6 +138,8 @@ window.__ModuleLoader__.load({
       saving: "Saving…",
       loading: "Loading…",
       importing: "Importing…",
+      dropHint: "Drop Markdown files to import",
+      finishEditingFirst: "Save or cancel the current edit before importing.",
       saved: "Saved.",
       imported: "Prompts imported.",
       updated: "Updated.",
@@ -165,6 +169,7 @@ window.__ModuleLoader__.load({
     const styles = `
       .dsh-global-prompts {
         box-sizing: border-box;
+        position: relative;
         width: 100%;
         max-width: 920px;
         margin: 0 auto;
@@ -172,6 +177,25 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-primary);
         background: var(--dsw-alias-bg-base);
         font: inherit;
+      }
+      .dsh-global-prompts__drop {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        border: 2px dashed var(--dsw-alias-brand-primary);
+        border-radius: 10px;
+        background: var(--dsw-alias-bg-overlay);
+        color: var(--dsw-alias-label-primary);
+        font-size: 14px;
+        font-weight: 550;
+        pointer-events: none;
+        text-align: center;
+        padding: 24px;
       }
       .dsh-global-prompts *, .dsh-global-prompts *::before, .dsh-global-prompts *::after {
         box-sizing: border-box;
@@ -835,8 +859,10 @@ window.__ModuleLoader__.load({
       const [confirmDeleteId, setConfirmDeleteId] = React.useState(null);
       const [reloadConfirm, setReloadConfirm] = React.useState(false);
       const [previewWorkspace, setPreviewWorkspace] = React.useState("");
+      const [dragging, setDragging] = React.useState(false);
       const editorId = React.useId();
       const fileInputRef = React.useRef(null);
+      const dragDepth = React.useRef(0);
       const mounted = React.useRef(true);
       const requestInFlight = React.useRef(false);
 
@@ -988,10 +1014,12 @@ window.__ModuleLoader__.load({
         if (ok && mounted.current) setConfirmDeleteId(null);
       }
 
-      async function importFiles(event) {
-        const files = Array.from(event.target.files || []);
-        event.target.value = "";
-        if (!files.length || requestInFlight.current || busy || draft || !state || !state.writable) return;
+      async function importEntries(files) {
+        if (!files.length) return;
+        if (requestInFlight.current || busy || draft || !state || !state.writable) {
+          setFeedback({ kind: "error", text: draft ? t("finishEditingFirst") : t("writableOnly") });
+          return;
+        }
         requestInFlight.current = true;
         const expectedRevision = state.revision;
         let networkPhase = false;
@@ -1037,6 +1065,49 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function importFiles(event) {
+        const files = Array.from(event.target.files || []);
+        event.target.value = "";
+        await importEntries(files);
+      }
+
+      function dragHasFiles(event) {
+        const types = event.dataTransfer && event.dataTransfer.types;
+        if (!types) return false;
+        for (let index = 0; index < types.length; index++) {
+          if (types[index] === "Files") return true;
+        }
+        return false;
+      }
+
+      function onDragEnter(event) {
+        if (!dragHasFiles(event) || busy || draft || !state || !state.writable) return;
+        event.preventDefault();
+        dragDepth.current += 1;
+        setDragging(true);
+      }
+
+      function onDragOver(event) {
+        if (!dragHasFiles(event) || busy || draft || !state || !state.writable) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      }
+
+      function onDragLeave(event) {
+        if (!dragHasFiles(event)) return;
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+      }
+
+      function onDrop(event) {
+        if (!dragHasFiles(event)) return;
+        event.preventDefault();
+        dragDepth.current = 0;
+        setDragging(false);
+        const files = Array.from((event.dataTransfer && event.dataTransfer.files) || []);
+        importEntries(files);
+      }
+
       function requestReload() {
         if (draft) {
           setReloadConfirm(true);
@@ -1066,9 +1137,18 @@ window.__ModuleLoader__.load({
       return h("main", {
         className: "dsh-global-prompts",
         "data-dsh-plugin": "global-prompts",
-        "aria-busy": busy === "load" ? "true" : "false"
+        "aria-busy": busy === "load" ? "true" : "false",
+        "data-dsh-drop-active": dragging ? "true" : undefined,
+        onDragEnter,
+        onDragOver,
+        onDragLeave,
+        onDrop
       },
         h("style", { key: "styles" }, styles),
+        dragging ? h("div", { key: "drop", className: "dsh-global-prompts__drop", role: "status" },
+          h(Glyph, { name: "upload", size: 22 }),
+          h("span", null, t("dropHint"))
+        ) : null,
         h("header", { className: "dsh-global-prompts__header", "data-dsh-part": "header" },
           h("div", null,
             h("h1", { className: "dsh-global-prompts__title" }, t("title")),

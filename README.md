@@ -69,4 +69,4 @@ npm test
 
 ## License
 
-MIT. The icon is original artwork included with this plugin.
+MIT. The icon artwork is supplied by the plugin owner.

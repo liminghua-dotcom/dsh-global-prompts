@@ -12,7 +12,7 @@ test('the standalone bundle exports every runtime and localized display resource
   assert.equal(manifest.name, '@local/dsh-global-prompts');
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(manifest.dsh.client.platform, 'web');
-  for (const file of ['index.js', 'core.js', 'http.js', 'client.js', 'icon.svg', 'cordis.patch.yml']) {
+  for (const file of ['index.js', 'core.js', 'http.js', 'client.js', 'icon.png', 'cordis.patch.yml']) {
     assert.ok((await stat(resolve(root, file))).size > 0, file);
     assert.ok(manifest.files.includes(file), file);
   }
@@ -21,12 +21,11 @@ test('the standalone bundle exports every runtime and localized display resource
     assert.ok(meta.title.length > 0);
     assert.ok(meta.description.length > 10);
   }
-  assert.equal(manifest.exports['./icon'], './icon.svg');
+  assert.equal(manifest.exports['./icon'], './icon.png');
   assert.equal(manifest.exports['./locale/*.json'], './locale/*.json');
-  const icon = await read('icon.svg');
-  assert.ok(icon.includes('xmlns="http://www.w3.org/2000/svg"'));
-  assert.ok(Buffer.byteLength(icon) < 256 * 1024);
-  assert.ok(!/<script|<foreignObject|href=/iu.test(icon));
+  const icon = await readFile(resolve(root, 'icon.png'));
+  assert.deepEqual([...icon.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.ok(icon.length < 256 * 1024);
 });
 
 test('the Client module uses only React and profile-owned authenticated requests', async () => {

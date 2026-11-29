@@ -8,9 +8,9 @@
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.png"
   },
-  "files": ["index.js", "core.js", "http.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "files": ["index.js", "core.js", "http.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.png", "README.md"],
   "scripts": {
     "check": "node --check index.js && node --check core.js && node --check http.js && node --check client.js",
     "test": "node --test tests/*.test.js"

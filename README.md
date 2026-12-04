@@ -11,6 +11,7 @@ A global prompt library for DeepSeek Harness. It manages prompts that every work
 - A master switch plus an individual switch per prompt; disabling keeps the content.
 - Per-workspace scoping: a prompt applies to every workspace by default, or only to the workspaces you select. A conversation receives only the prompts that apply to its workspace.
 - The panel shows the assembled system prompt read-only, and each workspace can enable or disable the Harness built-in prompt. It is enabled everywhere by default and has no global switch.
+- A prompt icon in the conversation header edits the current Session's own switches without leaving the conversation: which prompts this Session sends, whether it keeps the built-in prompt, and a one-click restore of the inherited workspace/profile settings.
 - Disabling the built-in prompt for one workspace leaves only this plugin's prompts for that workspace and omits the other sections and the runtime context. Presets that enable DSH's complete system-prompt mode keep their complete prompt, because DSH restores it after the assembly waterfall.
 - Import UTF-8 `.md` / `.markdown` files, multiple at once, or drop them anywhere on the page. Each file becomes one prompt, and imported prompts start disabled.
 - Reorder prompts; enabled prompts are composed in list order.

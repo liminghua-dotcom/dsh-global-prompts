@@ -1,7 +1,7 @@
 import z from '@deepseek-ai/schemastery';
 import {
-  INITIAL_STATE, LIMITS, GlobalPromptsService, createPromptTool, harnessEnabledIn,
-  renderAssemblyText, renderGlobalPrompt, validateState, SECTION_NAME,
+  INITIAL_STATE, LIMITS, GlobalPromptsService, createPromptTool,
+  renderAssemblyText, renderGlobalPrompt, sessionSettings, validateState, SECTION_NAME,
 } from './core.js';
 import { API_PATH, createHttpHandler } from './http.js';
 
@@ -23,23 +23,27 @@ export const Config = z.object({
     enabled: z.boolean().default(true),
     prompts: z.array(PromptSchema).max(LIMITS.maxPrompts).default([]),
     harnessDisabled: z.array(z.string()).default([]),
-  }).default({ revision: 0, enabled: true, prompts: [], harnessDisabled: [] }).volatile(),
+    sessions: z.dict(z.object({
+      enabled: z.boolean(),
+      harness: z.boolean(),
+      promptIds: z.array(z.string()),
+    })).default({}),
+  }).default({ revision: 0, enabled: true, prompts: [], harnessDisabled: [], sessions: {} }).volatile(),
 });
 
 /**
- * Resolve the workspace a live session belongs to through the durable registry's
+ * Resolve the workspace a Session belongs to through the durable registry's
  * canonical-cwd index. Unknown sessions simply receive global prompts only.
  * @param ctx - profile context that may provide `workspaceRegistry`.
- * @param session - the agent's session.
+ * @param id - the Session id.
  * @returns the owning workspace, when one matches.
  */
-function workspaceOfSession(ctx, session) {
-  if (session === undefined || session === null) return undefined;
+function workspaceOfSession(ctx, id) {
+  if (id === undefined || id === null) return undefined;
   const registry = ctx.get('workspaceRegistry');
   if (registry === undefined) return undefined;
   try {
-    const sessionId = session.id;
-    return registry.list().find(workspace => workspace.sessionIds.includes(sessionId));
+    return registry.list().find(workspace => workspace.sessionIds.includes(id));
   } catch {
     return undefined;
   }
@@ -104,27 +108,25 @@ export function apply(ctx, config) {
 
   // Per-agent sections add the prompts scoped to that agent's workspace. A
   // scoped section with the same name shadows the fallback above, so text is
-  // never contributed twice; the text closure resolves the workspace on every
-  // assembly, so registry and configuration changes apply from the next step.
+  // never contributed twice; the text closure resolves the workspace and the
+  // Session override on every assembly, so changes apply from the next step.
   const scopedDisposers = new Map();
   const attach = (agent) => {
     if (agent === undefined || agent === null || typeof agent.id !== 'string') return;
     if (scopedDisposers.has(agent.id) || typeof agent.ctx?.effect !== 'function' || typeof agent.ctx?.systemPrompt?.section !== 'function') return;
-    const workspaceId = () => workspaceOfSession(ctx, agent.session)?.id;
-    const harnessSuppressed = () => {
-      const workspace = workspaceId();
-      return workspace !== undefined && !harnessEnabledIn(readState(), workspace);
-    };
+    const sessionId = () => agent.session?.id ?? agent.id;
+    const workspaceId = () => workspaceOfSession(ctx, sessionId())?.id;
+    const harnessSuppressed = () => !sessionSettings(readState(), workspaceId(), sessionId()).harness;
     const disposers = [];
     try {
       disposers.push(agent.ctx.effect(() => agent.ctx.systemPrompt.section({
         name: SECTION_NAME,
         order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX') + 50,
         interpolate: false,
-        text: () => renderGlobalPrompt(readState(), workspaceId()),
+        text: () => renderGlobalPrompt(readState(), workspaceId(), sessionId()),
       }), 'global-prompts: agent workspace instructions'));
-      // A workspace opt-out keeps this plugin's own prompt and drops every other
-      // section and runtime context for that agent. A preset's complete section is
+      // An opt-out keeps this plugin's own prompt and drops every other section
+      // and runtime context for that agent. A preset's complete section is
       // restored after this waterfall, so complete presets keep their prompt.
       disposers.push(agent.ctx.on('system-prompt/assemble', async (assembly, _context, next) => {
         const base = await next();
@@ -166,9 +168,24 @@ export function apply(ctx, config) {
   }
 
   ctx.effect(() => ctx.tools.register(createPromptTool(service)), 'global-prompts: tool');
+  // Per-Session read used by the conversation header menu: the effective switches
+  // plus the text this Session would currently send, resolved the same way the
+  // per-agent section does.
+  const sessionView = async ({ sessionId }) => {
+    const workspace = workspaceOfSession(ctx, sessionId);
+    const workspaceId = workspace?.id;
+    const settings = sessionSettings(readState(), workspaceId, sessionId);
+    return {
+      sessionId,
+      workspace: workspace === undefined ? null : { id: workspace.id, title: workspace.title },
+      settings,
+      text: renderGlobalPrompt(readState(), workspaceId, sessionId),
+      prompts: readState().prompts.filter(p => p.enabled).map(({ id, title }) => ({ id, title })),
+    };
+  };
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: API_PATH,
-    handler: createHttpHandler(service, ctx.connection, { harness: harnessPrompt }),
+    handler: createHttpHandler(service, ctx.connection, { harness: harnessPrompt, session: sessionView }),
   }), 'global-prompts: authenticated settings API');
 
   // A purpose-built editor owns this library; suppress the duplicate automatic config form.

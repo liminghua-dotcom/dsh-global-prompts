@@ -40,4 +40,8 @@ test('the Client module uses only React and profile-owned authenticated requests
   assert.ok(source.includes('async function importEntries(files)'));
   assert.ok(source.includes('onDragEnter') && source.includes('onDragOver') && source.includes('onDrop'));
   assert.ok(source.includes('type: "file"') && source.includes('multiple: true'));
+  // Per-Session control in the conversation header.
+  assert.ok(source.includes('"conversation.session.header.utilities"'));
+  assert.ok(source.includes('action: "set_session"'));
+  assert.ok(source.includes('?sessionId='));
 });

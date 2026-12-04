@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-export const LIMITS = Object.freeze({ maxPrompts: 32, maxContentBytes: 65536, maxTotalBytes: 262144 });
-export const INITIAL_STATE = Object.freeze({ revision: 0, enabled: true, prompts: Object.freeze([]), harnessDisabled: Object.freeze([]) });
+export const LIMITS = Object.freeze({ maxPrompts: 32, maxContentBytes: 65536, maxTotalBytes: 262144, maxSessions: 128 });
+export const INITIAL_STATE = Object.freeze({ revision: 0, enabled: true, prompts: Object.freeze([]), harnessDisabled: Object.freeze([]), sessions: Object.freeze({}) });
 export const SECTION_NAME = 'local:global-prompts';
 
 export class PromptError extends Error {
@@ -56,6 +56,39 @@ function workspaceId(value) {
   return value;
 }
 
+/** A Session id: opaque, but printable and bounded like a workspace id. */
+function sessionId(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 200 || /[\u0000-\u001f\u007f]/u.test(value)) {
+    fail('INVALID_SESSION', 'A session id must be nonempty printable text.');
+  }
+  return value;
+}
+
+/** One Session's own switch state; an absent field inherits the profile defaults. */
+function sessionOverride(value) {
+  if (!object(value)) fail('INVALID_SESSION_OVERRIDE', 'A session override must be an object.');
+  const override = {};
+  if (value.enabled !== undefined) override.enabled = boolean(value.enabled, 'enabled');
+  if (value.harness !== undefined) override.harness = boolean(value.harness, 'harness');
+  if (value.promptIds !== undefined) {
+    if (!Array.isArray(value.promptIds) || value.promptIds.length > LIMITS.maxPrompts) {
+      fail('TOO_MANY', `A session may select at most ${LIMITS.maxPrompts} prompts.`);
+    }
+    override.promptIds = workspaceIds(value.promptIds);
+  }
+  return override;
+}
+
+function sessionOverrides(value) {
+  if (value === undefined) return {};
+  if (!object(value)) fail('INVALID_SESSIONS', 'sessions must be an object keyed by session id.');
+  const entries = Object.entries(value);
+  if (entries.length > LIMITS.maxSessions) fail('TOO_MANY', `At most ${LIMITS.maxSessions} session overrides are allowed.`);
+  const map = {};
+  for (const [key, override] of entries) map[sessionId(key)] = sessionOverride(override);
+  return map;
+}
+
 /** Validate persisted state before using it. Malformed state never silently becomes an empty library. */
 export function validateState(value = INITIAL_STATE) {
   if (!object(value) || !Number.isSafeInteger(value.revision) || value.revision < 0 || typeof value.enabled !== 'boolean' || !Array.isArray(value.prompts)) {
@@ -79,7 +112,11 @@ export function validateState(value = INITIAL_STATE) {
     };
   });
   if (bytes > LIMITS.maxTotalBytes) fail('TOO_LARGE', `Combined prompt content exceeds ${LIMITS.maxTotalBytes} UTF-8 bytes.`);
-  return { revision: value.revision, enabled: value.enabled, prompts, harnessDisabled: workspaceIds(value.harnessDisabled) };
+  return {
+    revision: value.revision, enabled: value.enabled, prompts,
+    harnessDisabled: workspaceIds(value.harnessDisabled),
+    sessions: sessionOverrides(value.sessions),
+  };
 }
 
 function sourceFilename(name) {
@@ -116,6 +153,7 @@ export function transition(current, request, makeId = randomUUID) {
   };
   let enabled = state.enabled;
   let harnessDisabled = [...state.harnessDisabled];
+  let sessions = Object.fromEntries(Object.entries(state.sessions).map(([key, value]) => [key, { ...value }]));
   switch (request.action) {
     case 'set_enabled': enabled = boolean(request.enabled, 'enabled'); break;
     case 'set_harness': {
@@ -123,6 +161,14 @@ export function transition(current, request, makeId = randomUUID) {
       const next = boolean(request.enabled, 'enabled');
       harnessDisabled = harnessDisabled.filter(entry => entry !== workspace);
       if (!next) harnessDisabled.push(workspace);
+      break;
+    }
+    case 'set_session': {
+      const key = sessionId(request.sessionId);
+      const override = sessionOverride(request.override ?? {});
+      // An empty override removes the entry instead of storing an inert key.
+      if (Object.keys(override).length === 0) delete sessions[key];
+      else sessions[key] = override;
       break;
     }
     case 'save': {
@@ -157,30 +203,63 @@ export function transition(current, request, makeId = randomUUID) {
     }
     default: fail('INVALID_ACTION', 'Unknown global prompt operation.');
   }
-  const candidate = validateState({ revision: state.revision + 1, enabled, prompts, harnessDisabled });
+  const candidate = validateState({ revision: state.revision + 1, enabled, prompts, harnessDisabled, sessions });
   // Idempotent switches and boundary moves do not invalidate other open editors.
   if (candidate.enabled === state.enabled
     && JSON.stringify(candidate.prompts) === JSON.stringify(state.prompts)
-    && JSON.stringify(candidate.harnessDisabled) === JSON.stringify(state.harnessDisabled)) return state;
+    && JSON.stringify(candidate.harnessDisabled) === JSON.stringify(state.harnessDisabled)
+    && JSON.stringify(candidate.sessions) === JSON.stringify(state.sessions)) return state;
   return candidate;
 }
 
 /**
- * Render the instructions one workspace receives. A prompt with no workspace
- * scope applies to every workspace; one with a scope applies only where its
- * workspace id matches. Without a resolved workspace only global prompts apply.
+ * Render the instructions one agent receives: the profile's enabled prompts that
+ * apply to its workspace, then that Session's own selection. A Session override
+ * replaces the profile selection rather than adding to it.
  * @param current - persisted library state.
  * @param workspaceId - the agent session's workspace, when known.
+ * @param sessionId - the agent session the instructions are for.
  * @returns the combined heading-and-body text, or '' when nothing applies.
  */
-export function renderGlobalPrompt(current, workspaceId) {
+export function renderGlobalPrompt(current, workspaceId, sessionId) {
   const state = validateState(current);
+  const override = sessionId === undefined ? undefined : state.sessions[sessionId];
+  if (override?.enabled === false) return '';
   if (!state.enabled) return '';
-  const prompts = state.prompts.filter(p => p.enabled
+  const profilePrompts = state.prompts.filter(p => p.enabled
     && (p.workspaces.length === 0 || (workspaceId !== undefined && p.workspaces.includes(workspaceId))));
+  let prompts = profilePrompts;
+  if (override?.promptIds !== undefined) {
+    const selected = new Set(override.promptIds);
+    // An explicit Session selection still needs the prompt to be enabled here.
+    prompts = state.prompts.filter(p => selected.has(p.id) && p.enabled);
+  }
   if (!prompts.length) return '';
-  return 'User-authored global instructions for this DSH profile:\n\n'
-    + prompts.map(p => `## ${p.title}\n\n${p.content}`).join('\n\n');
+  const heading = override?.promptIds === undefined
+    ? 'User-authored global instructions for this DSH profile:'
+    : 'User-authored instructions for this session:';
+  return `${heading}\n\n` + prompts.map(p => `## ${p.title}\n\n${p.content}`).join('\n\n');
+}
+
+/**
+ * The effective per-Session switch state, with profile and workspace defaults
+ * applied. The header menu and the settings page both read this.
+ * @param current - persisted library state.
+ * @param workspaceId - the Session's workspace, when known.
+ * @param sessionId - the Session in question.
+ * @returns whether this Session sends prompts and whether it keeps the built-in prompt.
+ */
+export function sessionSettings(current, workspaceId, sessionId) {
+  const state = validateState(current);
+  const override = sessionId === undefined ? undefined : state.sessions[sessionId];
+  const harnessDefault = workspaceId === undefined || harnessEnabledIn(state, workspaceId);
+  return {
+    enabled: override?.enabled ?? state.enabled,
+    harness: override?.harness ?? harnessDefault,
+    promptIds: override?.promptIds,
+    availablePromptIds: state.prompts.filter(p => p.enabled).map(p => p.id),
+    override: override === undefined ? {} : { ...override },
+  };
 }
 
 /** Render an assembled prompt for display: resolve known variables, drop empty sections. */
@@ -207,6 +286,7 @@ export function summarizeState(state) {
   return {
     revision: state.revision, enabled: state.enabled,
     harnessDisabled: state.harnessDisabled,
+    sessions: state.sessions,
     activeCount: state.enabled ? state.prompts.filter(p => p.enabled).length : 0,
     prompts: state.prompts.map(({ content, ...p }) => ({ ...p, characters: content.length, bytes: Buffer.byteLength(content, 'utf8') })),
   };
@@ -246,6 +326,7 @@ export class GlobalPromptsService {
       const workspace = workspaceId(request.workspaceId);
       if (known !== undefined && !known.includes(workspace)) fail('WORKSPACE_UNKNOWN', `Unknown workspace: ${workspace}.`, 400);
     }
+    if (request.action === 'set_session') sessionId(request.sessionId);
     const task = this.#queue.then(async () => {
       await this.persist(current => transition(current, request));
       return { ok: true, state: this.snapshot(), workspaces: this.workspaces() };
@@ -258,11 +339,11 @@ export class GlobalPromptsService {
 export function createPromptTool(service) {
   return {
     name: 'global_prompts',
-    description: 'Manage 全局提示词 across every workspace in the current DSH profile. Change persistent rules only when the user requests it. List for ids, revisions and workspace scope; get for full text. Changes affect subsequent model steps. Imported Markdown prompts start disabled. A prompt without workspaces applies everywhere; with workspace ids it applies only in those workspaces.',
+    description: 'Manage 全局提示词 across every workspace in the current DSH profile. Change persistent rules only when the user requests it. List for ids, revisions, workspace scope and per-Session overrides; get for full text. Changes affect subsequent model steps. Imported Markdown prompts start disabled. A prompt without workspaces applies everywhere; with workspace ids it applies only in those workspaces. set_session stores one Session override: enabled, harness, and promptIds replace that Session\'s profile defaults.',
     parameters: {
       type: 'object', required: ['action'], additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['list', 'get', 'save', 'toggle', 'set_enabled', 'delete', 'import', 'move', 'set_harness'] },
+        action: { type: 'string', enum: ['list', 'get', 'save', 'toggle', 'set_enabled', 'delete', 'import', 'move', 'set_harness', 'set_session'] },
         expectedRevision: { type: 'integer', minimum: 0, description: 'Required for every mutation; use the revision returned by list.' },
         id: { type: 'string', description: 'Prompt id for get, update, toggle, delete or move; omit to create with save.' },
         title: { type: 'string', description: 'One-line title for save, at most 120 characters.' },
@@ -275,6 +356,16 @@ export function createPromptTool(service) {
           items: { type: 'string' },
         },
         workspaceId: { type: 'string', description: 'Required for set_harness: the workspace whose built-in prompt switch changes.' },
+        sessionId: { type: 'string', description: 'Required for set_session: the Session this override belongs to.' },
+        override: {
+          type: 'object', additionalProperties: false,
+          description: 'Required for set_session. Omit a field to inherit the profile/workspace default; an empty object removes the Session override entirely. promptIds replaces the selection for this Session instead of adding to it.',
+          properties: {
+            enabled: { type: 'boolean', description: 'Whether this Session sends prompts at all.' },
+            harness: { type: 'boolean', description: 'Whether this Session keeps the Harness built-in prompt.' },
+            promptIds: { type: 'array', description: 'Exact prompt ids this Session sends.', items: { type: 'string' } },
+          },
+        },
         files: {
           type: 'array', description: 'Required for import; .md/.markdown text files, at most 32 prompts in the library.',
           items: { type: 'object', required: ['name', 'content'], additionalProperties: false, properties: { name: { type: 'string' }, content: { type: 'string' } } },

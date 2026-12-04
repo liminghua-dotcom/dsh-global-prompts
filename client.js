@@ -83,7 +83,16 @@ window.__ModuleLoader__.load({
       appliedNotice: "保存后从下一次模型步骤起使用；正在发送的请求不受影响。",
       importHint: "支持多个 UTF-8 .md / .markdown 文件，每个文件最多 64 KiB。",
       deleteHint: "删除后无法恢复。",
-      status: "状态"
+      status: "状态",
+      sessionMenu: "本会话提示词",
+      sessionLoadFailed: "无法读取本会话的提示词配置。",
+      sessionEnabled: "本会话发送提示词",
+      sessionHarness: "本会话使用 Harness 内置提示词",
+      sessionPrompts: "本会话使用的提示词",
+      sessionNotice: "只影响本会话；继承自工作区与全局设置，修改后从下一次请求起生效。",
+      resetSession: "恢复继承设置",
+      confirmReset: "确认恢复",
+      noWorkspace: "未归属工作区"
     };
 
     const en = {
@@ -163,7 +172,16 @@ window.__ModuleLoader__.load({
       appliedNotice: "Changes apply from the next model step; requests already being sent are unaffected.",
       importHint: "Multiple UTF-8 .md / .markdown files are supported, up to 64 KiB each.",
       deleteHint: "This cannot be undone.",
-      status: "Status"
+      status: "Status",
+      sessionMenu: "Session prompts",
+      sessionLoadFailed: "This session's prompt configuration could not be read.",
+      sessionEnabled: "Send prompts in this session",
+      sessionHarness: "Use the Harness built-in prompt in this session",
+      sessionPrompts: "Prompts used in this session",
+      sessionNotice: "Applies to this session only; it inherits the workspace and profile defaults, and changes apply from the next request.",
+      resetSession: "Restore inherited settings",
+      confirmReset: "Confirm restore",
+      noWorkspace: "No workspace"
     };
 
     const styles = `
@@ -595,6 +613,96 @@ window.__ModuleLoader__.load({
       .dsh-global-prompts__harness-workspace + .dsh-global-prompts__harness-workspace {
         border-top: 1px solid var(--dsw-alias-border-l1);
       }
+      .dsh-global-prompts__session {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+      }
+      .dsh-global-prompts__session-trigger {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dsw-alias-label-secondary);
+        cursor: pointer;
+      }
+      .dsh-global-prompts__session-trigger:hover {
+        background: var(--dsw-alias-bg-layer-2);
+        color: var(--dsw-alias-label-primary);
+      }
+      .dsh-global-prompts__session-trigger:focus-visible {
+        outline: 2px solid var(--dsw-alias-brand-primary);
+        outline-offset: 2px;
+      }
+      .dsh-global-prompts__session-panel {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        z-index: 40;
+        width: 300px;
+        max-width: min(300px, 78vw);
+        box-sizing: border-box;
+        padding: 14px;
+        border: 1px solid var(--dsw-alias-border-l1);
+        border-radius: 8px;
+        background: var(--dsw-alias-bg-overlay);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+        color: var(--dsw-alias-label-primary);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .dsh-global-prompts__session-head {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin-bottom: 10px;
+      }
+      .dsh-global-prompts__session-head .dsh-global-prompts__muted {
+        margin: 0;
+        font-size: 12px;
+      }
+      .dsh-global-prompts__session-panel .dsh-global-prompts__check {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .dsh-global-prompts__session-panel .dsh-global-prompts__check input {
+        margin-top: 2px;
+      }
+      .dsh-global-prompts__session-prompts {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 4px 0 10px;
+        padding-top: 8px;
+        border-top: 1px solid var(--dsw-alias-border-l1);
+      }
+      .dsh-global-prompts__session-prompts .dsh-global-prompts__check {
+        margin-bottom: 0;
+      }
+      .dsh-global-prompts__session-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 7px;
+      }
+      .dsh-global-prompts__session-note {
+        margin: 8px 0 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 1.45;
+      }
+      .dsh-global-prompts__session-error {
+        margin: 0 0 8px;
+        color: var(--dsw-alias-state-error-primary);
+        font-size: 12px;
+      }
       .dsh-global-prompts__harness-workspace-copy {
         min-width: 0;
         overflow-wrap: anywhere;
@@ -721,6 +829,15 @@ window.__ModuleLoader__.load({
 
     async function getPrompts() {
       const response = await fetch(endpoint(), {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" }
+      });
+      return responseJson(response);
+    }
+
+    async function getSessionView(sessionId) {
+      const response = await fetch(endpoint() + "?sessionId=" + encodeURIComponent(sessionId), {
         method: "GET",
         credentials: "same-origin",
         headers: { Accept: "application/json" }
@@ -1454,6 +1571,205 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * The conversation header's Session control: shows this Session's effective
+     * prompt switches and saves them as a Session override, without leaving the
+     * conversation. The profile page stays the place for the library itself.
+     */
+    function SessionPromptControl({ context, sessionId }) {
+      const ctx = context;
+      React.useSyncExternalStore(
+        (listener) => ctx.locale.subscribe(listener),
+        () => ctx.locale.getSnapshot(),
+        () => ctx.locale.getSnapshot()
+      );
+      const t = ctx.locale.bind(NS);
+      const [open, setOpen] = React.useState(false);
+      const [view, setView] = React.useState(null);
+      const [error, setError] = React.useState("");
+      const [busy, setBusy] = React.useState(false);
+      const [revision, setRevision] = React.useState(0);
+      const [draft, setDraft] = React.useState(null);
+      const [confirmReset, setConfirmReset] = React.useState(false);
+      const mounted = React.useRef(true);
+      const root = React.useRef(null);
+      const inFlight = React.useRef(false);
+
+      React.useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; };
+      }, []);
+
+      const load = React.useCallback(async function loadSessionView() {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        try {
+          const result = await getSessionView(sessionId);
+          if (!mounted.current) return;
+          if (!result || result.ok !== true || !result.session || !result.state) {
+            setError(errorMessage(result, t("sessionLoadFailed")));
+            return;
+          }
+          setError("");
+          setRevision(result.state.revision);
+          setView(result.session);
+          setDraft({
+            enabled: result.session.settings.enabled,
+            harness: result.session.settings.harness,
+            promptIds: result.session.settings.promptIds === undefined ? null : [...result.session.settings.promptIds]
+          });
+        } catch (cause) {
+          if (mounted.current) setError(cause && cause.message ? cause.message : t("networkError"));
+        } finally {
+          inFlight.current = false;
+        }
+      }, [sessionId, t]);
+
+      React.useEffect(() => {
+        if (!open) return undefined;
+        load();
+        const onDocumentPointer = (event) => {
+          const node = root.current;
+          if (node === null || node === undefined) return;
+          if (event.target instanceof Node && node.contains(event.target)) return;
+          setOpen(false);
+        };
+        const onKeyDown = (event) => { if (event.key === "Escape") setOpen(false); };
+        document.addEventListener("pointerdown", onDocumentPointer);
+        document.addEventListener("keydown", onKeyDown);
+        return () => {
+          document.removeEventListener("pointerdown", onDocumentPointer);
+          document.removeEventListener("keydown", onKeyDown);
+        };
+      }, [open, load]);
+
+      async function save(next) {
+        if (inFlight.current || !view) return;
+        inFlight.current = true;
+        setBusy(true);
+        setError("");
+        try {
+          const result = await postAction({
+            action: "set_session",
+            sessionId,
+            override: next,
+            expectedRevision: revision
+          });
+          if (!mounted.current) return;
+          if (result && result.ok === true) {
+            setRevision(result.state.revision);
+            await load();
+          } else if (result && result.error && result.error.code === "CONFLICT") {
+            setError(t("conflictNotice"));
+            await load();
+          } else {
+            setError(errorMessage(result, t("serverError")));
+          }
+        } catch (cause) {
+          if (mounted.current) setError(cause && cause.message ? cause.message : t("networkError"));
+        } finally {
+          inFlight.current = false;
+          if (mounted.current) setBusy(false);
+        }
+      }
+
+      function overrideFrom(next) {
+        const override = {};
+        if (next.enabled !== view.settings.enabled || view.settings.override.enabled !== undefined) override.enabled = next.enabled;
+        if (next.harness !== view.settings.harness || view.settings.override.harness !== undefined) override.harness = next.harness;
+        if (next.promptIds !== null || view.settings.promptIds !== undefined) override.promptIds = next.promptIds === null ? [] : next.promptIds;
+        return override;
+      }
+
+      const settings = view === null ? undefined : view.settings;
+      const label = t("sessionMenu");
+
+      return h("div", { className: "dsh-global-prompts__session", ref: root },
+        h("button", {
+          type: "button",
+          className: "dsh-global-prompts__session-trigger",
+          "aria-label": label,
+          "aria-haspopup": "dialog",
+          "aria-expanded": open,
+          title: label,
+          onClick: () => { setOpen((value) => !value) }
+        }, h(SectionIcon, { size: 16, active: open, aria: false })),
+        open ? h("div", {
+          className: "dsh-global-prompts__session-panel",
+          role: "dialog",
+          "aria-label": label
+        },
+          h("div", { className: "dsh-global-prompts__session-head" },
+            h("strong", null, label),
+            h("span", { className: "dsh-global-prompts__muted" },
+              view && view.workspace ? view.workspace.title : t("noWorkspace"))
+          ),
+          error ? h("p", { className: "dsh-global-prompts__session-error", role: "alert" }, error) : null,
+          settings === undefined || draft === null
+            ? h("p", { className: "dsh-global-prompts__muted" }, busy || error ? "" : t("loading"))
+            : h(React.Fragment, null,
+              h("label", { className: "dsh-global-prompts__check" },
+                h("input", {
+                  type: "checkbox", checked: draft.enabled, disabled: busy,
+                  onChange: (event) => {
+                    const next = { ...draft, enabled: event.target.checked };
+                    setDraft(next);
+                    save(overrideFrom(next));
+                  }
+                }),
+                t("sessionEnabled")
+              ),
+              h("label", { className: "dsh-global-prompts__check" },
+                h("input", {
+                  type: "checkbox", checked: draft.harness, disabled: busy,
+                  onChange: (event) => {
+                    const next = { ...draft, harness: event.target.checked };
+                    setDraft(next);
+                    save(overrideFrom(next));
+                  }
+                }),
+                t("sessionHarness")
+              ),
+              view.prompts.length ? h("div", { className: "dsh-global-prompts__session-prompts" },
+                h("span", { className: "dsh-global-prompts__label" }, t("sessionPrompts")),
+                view.prompts.map((prompt) => {
+                  const list = draft.promptIds === null
+                    ? settings.availablePromptIds
+                    : draft.promptIds;
+                  const checked = list.includes(prompt.id);
+                  return h("label", { className: "dsh-global-prompts__check", key: prompt.id },
+                    h("input", {
+                      type: "checkbox", checked, disabled: busy,
+                      onChange: () => {
+                        const base = draft.promptIds === null ? [...settings.availablePromptIds] : [...draft.promptIds];
+                        const nextIds = checked ? base.filter((id) => id !== prompt.id) : [...base, prompt.id];
+                        const next = { ...draft, promptIds: nextIds };
+                        setDraft(next);
+                        save(overrideFrom(next));
+                      }
+                    }),
+                    prompt.title
+                  );
+                })
+              ) : h("p", { className: "dsh-global-prompts__muted" }, t("noPrompts")),
+              h("div", { className: "dsh-global-prompts__session-actions" },
+                h("button", {
+                  type: "button",
+                  className: "dsh-global-prompts__button dsh-global-prompts__button--quiet",
+                  disabled: busy || settings.override === undefined || Object.keys(settings.override).length === 0,
+                  onClick: () => {
+                    if (confirmReset) save({});
+                    else setConfirmReset(true);
+                  },
+                  onBlur: () => setConfirmReset(false)
+                }, confirmReset ? t("confirmReset") : t("resetSession"))
+              ),
+              h("p", { className: "dsh-global-prompts__session-note" }, t("sessionNotice"))
+            )
+        ) : null
+      );
+    }
+
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), "dsh-global-prompts: dictionaries");
       const t = ctx.locale.bind(NS);
@@ -1483,6 +1799,15 @@ window.__ModuleLoader__.load({
         key: "global-prompts",
         locale: NS
       }, Page));
+      // The conversation header's Session utilities seat: one control that edits
+      // this Session's own prompt configuration without leaving the conversation.
+      ctx.slots.inject("conversation.session.header.utilities", () => ctx.slots.register({
+        name: "conversation.session.header.utilities",
+        id: "global-prompts",
+        order: 10,
+        label: () => t("sessionMenu"),
+        locale: NS
+      }, (props) => h(SessionPromptControl, { ...props, context: ctx })));
     }
 
     return {

@@ -1,6 +1,7 @@
 import { LIMITS, PromptError } from './core.js';
 
 export const API_PATH = '/_dsh/global-prompts';
+export const SESSION_API_PATH = '/_dsh/global-prompts/session';
 const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 
 function json(response, status, value) {
@@ -48,7 +49,12 @@ function readJson(request) {
   });
 }
 
-/** Reuse the Host's authenticated browser admission; no standalone token or CORS surface. */
+/**
+ * Reuse the Host's authenticated browser admission; no standalone token or CORS surface.
+ * @param service - the shared Host service both the settings page and the model tool call.
+ * @param connection - native Connection admission.
+ * @param options - optional read-only Harness assembly and per-Session inspection.
+ */
 export function createHttpHandler(service, connection, options = {}) {
   return async (request, response) => {
     try {
@@ -61,12 +67,17 @@ export function createHttpHandler(service, connection, options = {}) {
         json(response, 403, { ok: false, error: { code: 'OWNER_ONLY', message: 'Global prompt settings require the profile owner.' } });
         return;
       }
+      const sessionQuery = options.session === undefined ? undefined : sessionQueryOf(request);
       if (request.method === 'GET') {
         const listed = await service.dispatch({ action: 'list' });
         const harness = options.harness === undefined ? undefined : await options.harness();
+        const session = sessionQuery === undefined || options.session === undefined
+          ? undefined
+          : await options.session(sessionQuery);
         json(response, 200, {
           ok: true, state: listed.state, workspaces: listed.workspaces ?? [],
           ...(harness === undefined ? {} : { harness }),
+          ...(session === undefined ? {} : { session }),
           writable: service.writable(), scope: 'profile', limits: LIMITS,
         });
         return;
@@ -90,3 +101,12 @@ export function createHttpHandler(service, connection, options = {}) {
     }
   };
 }
+
+/** The Session a per-Session read addresses; absent on the profile endpoint. */
+function sessionQueryOf(request) {
+  const url = new URL(request.url ?? '/', 'http://localhost');
+  const id = url.searchParams.get('sessionId');
+  if (id === null || id.trim() === '') return undefined;
+  return { sessionId: id };
+}
+

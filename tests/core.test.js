@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  INITIAL_STATE, LIMITS, transition, renderGlobalPrompt, validateState,
+  INITIAL_STATE, LIMITS, transition, renderGlobalPrompt, validateState, sessionSettings,
   GlobalPromptsService, createPromptTool, promptFromMarkdown,
 } from '../core.js';
 
@@ -120,7 +120,7 @@ test('serialized simultaneous edits recheck the latest persisted revision', asyn
 test('a failed persistence operation does not report a save or change state', async () => {
   const { service } = memoryService(INITIAL_STATE, true);
   await assert.rejects(service.dispatch({ action: 'save', expectedRevision: 0, title: 'Lost', content: 'No write' }), /Disk unavailable/);
-  assert.deepEqual(service.snapshot(), { revision: 0, enabled: true, prompts: [], harnessDisabled: [] });
+  assert.deepEqual(service.snapshot(), { revision: 0, enabled: true, prompts: [], harnessDisabled: [], sessions: {} });
 });
 
 test('saved invalid data, duplicated ids, NUL content and invalid booleans fail loudly', () => {
@@ -175,6 +175,61 @@ test('the service lists workspaces and rejects ids no workspace owns', async () 
     listed.service.dispatch({ action: 'save', expectedRevision: 1, title: 'Bad', content: 'Body', workspaces: ['ws_missing'] }),
     { code: 'WORKSPACE_UNKNOWN' },
   );
+});
+
+test('a Session override replaces that Session selection and can drop the built-in prompt', async () => {
+  let state = saved(INITIAL_STATE, { title: 'All', content: 'Everywhere.', enabled: true }, 'all');
+  state = saved(state, { title: 'Scoped', content: 'Cat only.', enabled: true, workspaces: ['ws_cat'] }, 'scoped');
+  // Without an override the Session inherits the profile selection for its workspace.
+  assert.match(renderGlobalPrompt(state, 'ws_cat', 'session-a'), /Everywhere/);
+  assert.match(renderGlobalPrompt(state, 'ws_cat', 'session-a'), /Cat only/);
+  const { service } = memoryService(state);
+  // An explicit promptIds selection replaces (not extends) the workspace selection.
+  const selected = await service.dispatch({ action: 'set_session', expectedRevision: state.revision, sessionId: 'session-a', override: { promptIds: ['scoped'] } });
+  assert.deepEqual(selected.state.sessions['session-a'], { promptIds: ['scoped'] });
+  assert.equal(renderGlobalPrompt(selected.state, 'ws_cat', 'session-a'), 'User-authored instructions for this session:\n\n## Scoped\n\nCat only.');
+  assert.equal(renderGlobalPrompt(selected.state, 'ws_cat', 'session-b'), renderGlobalPrompt(state, 'ws_cat'));
+  // Per-Session switches resolve against the profile default.
+  const off = await service.dispatch({ action: 'set_session', expectedRevision: selected.state.revision, sessionId: 'session-a', override: { enabled: false } });
+  assert.equal(renderGlobalPrompt(off.state, 'ws_cat', 'session-a'), '');
+  const settings = sessionSettings(off.state, 'ws_cat', 'session-a');
+  assert.equal(settings.enabled, false);
+  assert.equal(settings.harness, true);
+  assert.equal(sessionSettings(off.state, 'ws_cat', 'session-b').enabled, true);
+  // A workspace opt-out flows into the Session default, and the Session can override it back.
+  const workspaceOff = make(off.state, { action: 'set_harness', workspaceId: 'ws_cat', enabled: false });
+  assert.equal(sessionSettings(workspaceOff, 'ws_cat', 'session-b').harness, false);
+  const back = await service.dispatch({ action: 'set_session', expectedRevision: off.state.revision, sessionId: 'session-b', override: { harness: true } });
+  assert.equal(sessionSettings(back.state, 'ws_cat', 'session-b').harness, true);
+  // An empty override removes the entry so nothing inert is stored.
+  const cleared = await service.dispatch({ action: 'set_session', expectedRevision: back.state.revision, sessionId: 'session-a', override: {} });
+  assert.equal(cleared.state.sessions['session-a'], undefined);
+  assert.equal(renderGlobalPrompt(cleared.state, 'ws_cat', 'session-a'), renderGlobalPrompt(state, 'ws_cat'));
+});
+
+test('an override listing a disabled prompt sends nothing for that id', () => {
+  let state = saved(INITIAL_STATE, { title: 'All', content: 'Everywhere.', enabled: true }, 'all');
+  state = make(state, { action: 'set_session', sessionId: 'session-a', override: { promptIds: ['all'] } });
+  assert.match(renderGlobalPrompt(state, undefined, 'session-a'), /Everywhere/);
+  state = make(state, { action: 'toggle', id: 'all', enabled: false });
+  assert.equal(renderGlobalPrompt(state, undefined, 'session-a'), '');
+});
+
+test('invalid Session overrides and ids fail loudly', () => {
+  const state = saved();
+  assert.throws(() => make(state, { action: 'set_session', sessionId: '', override: { enabled: true } }), { code: 'INVALID_SESSION' });
+  assert.throws(() => make(state, { action: 'set_session', sessionId: 's', override: { enabled: 'yes' } }), { code: 'INVALID_BOOLEAN' });
+  assert.throws(() => make(state, { action: 'set_session', sessionId: 's', override: 'on' }), { code: 'INVALID_SESSION_OVERRIDE' });
+  assert.throws(() => validateState({ ...state, sessions: { s: { enabled: true }, 'bad\u0000': {} } }), { code: 'INVALID_SESSION' });
+});
+
+test('the saved override table is bounded and validated on load', () => {
+  const state = saved();
+  const many = {};
+  for (let index = 0; index < LIMITS.maxSessions + 1; index++) many['s' + index] = { enabled: true };
+  assert.throws(() => validateState({ ...state, sessions: many }), { code: 'TOO_MANY' });
+  assert.deepEqual(validateState({ ...state, sessions: undefined }).sessions, {});
+  assert.throws(() => validateState({ ...state, sessions: { s: { promptIds: new Array(LIMITS.maxPrompts + 1).fill('x') } } }), { code: 'TOO_MANY' });
 });
 
 test('read-only settings still allow bounded reads and reject all writes', async () => {

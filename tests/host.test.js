@@ -81,7 +81,7 @@ async function runWaterfall(listener, sections = [{ name: 'harness:identity', te
 
 test('the official schema creates a live state reference with valid empty defaults', () => {
   const config = Config({});
-  assert.deepEqual(config.state.get(), { revision: 0, enabled: true, prompts: [], harnessDisabled: [] });
+  assert.deepEqual(config.state.get(), { revision: 0, enabled: true, prompts: [], harnessDisabled: [], sessions: {} });
   assert.throws(() => Config({ state: { revision: -1 } }));
 });
 
@@ -176,6 +176,27 @@ test('the built-in prompt is shown read-only and toggled per workspace, never gl
   host.dispose();
 });
 
+test('a Session override drops the built-in prompt for that one Session only', async () => {
+  const first = fakeAgent('agent-first', 'session-first');
+  const second = fakeAgent('agent-second', 'session-second');
+  const registry = {
+    list: () => [{ id: 'ws_cat', title: 'cat', path: 'C:/cat', sessionIds: ['session-first', 'session-second'] }],
+  };
+  const host = fixture({ agents: [first.agent, second.agent], registry });
+  const tool = host.tools[0];
+  await tool.execute({ action: 'save', expectedRevision: 0, title: 'Shared', content: 'Everywhere.', enabled: true });
+  const listener = first.listeners.get('system-prompt/assemble')[0];
+  assert.equal((await runWaterfall(listener)).sections.length, 1);
+  const off = await tool.execute({ action: 'set_session', expectedRevision: 1, sessionId: 'session-first', override: { harness: false } });
+  assert.equal(off.ok, true);
+  assert.deepEqual(off.state.sessions['session-first'], { harness: false });
+  const suppressed = await runWaterfall(listener);
+  assert.deepEqual(suppressed.sections, [], 'the opted-out Session keeps only this plugin section, which is empty without prompts');
+  const other = second.listeners.get('system-prompt/assemble')[0];
+  assert.equal((await runWaterfall(other)).sections.length, 1, 'the sibling Session keeps the built-in prompt');
+  host.dispose();
+});
+
 async function apiFixture(t) {
   let state = structuredClone(INITIAL_STATE);
   const service = new GlobalPromptsService({
@@ -196,17 +217,24 @@ async function apiFixture(t) {
       const text = 'Harness identity.\n\n## Rules\n\nBe precise.';
       return { text, characters: text.length, sections: 2, source: 'global-assembly' };
     },
+    session: async ({ sessionId }) => ({
+      sessionId,
+      workspace: { id: 'ws_cat', title: 'cat' },
+      settings: { enabled: true, harness: true, promptIds: undefined, availablePromptIds: [], override: {} },
+      text: 'User-authored global instructions for this DSH profile:\n\n## Shared\n\nEverywhere.',
+      prompts: [],
+    }),
   }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const url = 'http://127.0.0.1:' + server.address().port + API_PATH;
   const send = async (body, options = {}) => {
-    const response = await fetch(url, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: { authorization: 'test-owner', 'Content-Type': 'application/json', 'X-DSH-Global-Prompts': '1', ...options.headers },
+    const headers = options.headers ?? { authorization: 'test-owner', 'Content-Type': 'application/json', 'X-DSH-Global-Prompts': '1' };
+    const response = await fetch(url + (options.query ?? ''), {
+      method: options.method ?? (body === undefined ? 'GET' : 'POST'),
+      headers,
       ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
       signal: AbortSignal.timeout(5000),
-      ...options,
     });
     return { status: response.status, cache: response.headers.get('cache-control'), value: await response.json() };
   };
@@ -225,6 +253,17 @@ test('HTTP reads require native admission and owner authority', async t => {
   assert.equal(owner.value.harness.source, 'global-assembly');
   assert.match(owner.value.harness.text, /Harness identity\./);
   assert.equal(owner.value.harness.characters, owner.value.harness.text.length);
+});
+
+test('the Session endpoint returns that Session settings when a session id is supplied', async t => {
+  const { send } = await apiFixture(t);
+  const plain = await send();
+  assert.equal(plain.value.session, undefined, 'the profile endpoint omits per-Session data');
+  const scoped = await send(undefined, { query: '?sessionId=session-a' });
+  assert.equal(scoped.status, 200);
+  assert.equal(scoped.value.session.sessionId, 'session-a');
+  assert.equal(scoped.value.session.settings.enabled, true);
+  assert.equal(scoped.value.session.settings.harness, true);
 });
 
 test('HTTP validates method, content type, UTF-8 and body size before mutation', async t => {

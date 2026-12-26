@@ -2,6 +2,7 @@ window.__ModuleLoader__.load({
   id: "@local/dsh-global-prompts",
   factory(require) {
     const React = require("react");
+    const ReactDOM = require("react-dom");
     const h = React.createElement;
     const NS = "dsh-global-prompts";
     const MAX_FILE_BYTES = 64 * 1024;
@@ -639,21 +640,29 @@ window.__ModuleLoader__.load({
         outline: 2px solid var(--dsw-alias-brand-primary);
         outline-offset: 2px;
       }
+      .dsh-global-prompts__session-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 10vh 16px 16px;
+        background: rgba(0, 0, 0, .28);
+        box-sizing: border-box;
+      }
       .dsh-global-prompts__session-panel {
-        position: absolute;
-        top: calc(100% + 8px);
-        right: 0;
-        z-index: 1000;
-        width: 320px;
-        max-width: calc(100vw - 24px);
-        max-height: min(70vh, 520px);
+        position: relative;
+        width: 360px;
+        max-width: calc(100vw - 32px);
+        max-height: 70vh;
         overflow: auto;
         box-sizing: border-box;
-        padding: 14px;
+        padding: 16px;
         border: 1px solid var(--dsw-alias-border-l1);
-        border-radius: 10px;
+        border-radius: 12px;
         background: var(--dsw-alias-bg-overlay);
-        box-shadow: 0 12px 32px rgba(0, 0, 0, .22), 0 2px 6px rgba(0, 0, 0, .08);
+        box-shadow: 0 18px 48px rgba(0, 0, 0, .26), 0 2px 8px rgba(0, 0, 0, .08);
         color: var(--dsw-alias-label-primary);
         font-size: 13px;
         line-height: 1.5;
@@ -1660,17 +1669,9 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!open) return undefined;
         load();
-        const onDocumentPointer = (event) => {
-          const node = root.current;
-          if (node === null || node === undefined) return;
-          if (event.target instanceof Node && node.contains(event.target)) return;
-          setOpen(false);
-        };
         const onKeyDown = (event) => { if (event.key === "Escape") setOpen(false); };
-        document.addEventListener("pointerdown", onDocumentPointer);
         document.addEventListener("keydown", onKeyDown);
         return () => {
-          document.removeEventListener("pointerdown", onDocumentPointer);
           document.removeEventListener("keydown", onKeyDown);
         };
       }, [open, load]);
@@ -1716,24 +1717,32 @@ window.__ModuleLoader__.load({
       const settings = view === null ? undefined : view.settings;
       const label = t("sessionMenu");
 
-      return h("div", { className: "dsh-global-prompts__session", ref: root },
+      return h(React.Fragment, null,
         h("style", { key: "styles" }, styles),
-        h("button", {
-          ref: trigger,
-          type: "button",
-          className: "dsh-global-prompts__session-trigger",
-          "aria-label": label,
-          "aria-haspopup": "dialog",
-          "aria-expanded": open,
-          title: label,
-          onClick: () => { setOpen((value) => !value) }
-        }, h(SectionIcon, { size: 16, active: open, aria: false })),
-        open ? h("div", {
-          className: "dsh-global-prompts__session-panel",
-          role: "dialog",
-          "aria-label": label,
-          style: panelStyle
-        },
+        h("div", { className: "dsh-global-prompts__session", ref: root },
+          h("button", {
+            ref: trigger,
+            type: "button",
+            className: "dsh-global-prompts__session-trigger",
+            "aria-label": label,
+            "aria-haspopup": "dialog",
+            "aria-expanded": open,
+            title: label,
+            onClick: () => { setOpen((value) => !value) }
+          }, h(SectionIcon, { size: 16, active: open, aria: false }))
+        ),
+        open ? ReactDOM.createPortal(
+          h("div", {
+            className: "dsh-global-prompts__session-overlay",
+            onMouseDown: (event) => { if (event.target === event.currentTarget) setOpen(false); }
+          },
+            h("div", {
+              className: "dsh-global-prompts__session-panel",
+              role: "dialog",
+              "aria-modal": "true",
+              "aria-label": label,
+              onMouseDown: (event) => { event.stopPropagation(); }
+            },
           h("div", { className: "dsh-global-prompts__session-head" },
             h("div", { className: "dsh-global-prompts__session-title" },
               h("strong", null, label),
@@ -1810,6 +1819,9 @@ window.__ModuleLoader__.load({
               ),
               h("p", { className: "dsh-global-prompts__session-note" }, t("sessionNotice"))
             )
+            )
+          ),
+          document.body
         ) : null
       );
     }

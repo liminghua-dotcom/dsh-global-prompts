@@ -31,11 +31,14 @@ test('the standalone bundle exports every runtime and localized display resource
 test('the Client module uses only React and profile-owned authenticated requests', async () => {
   const source = await read('client.js');
   const imports = [...source.matchAll(/require\(["']([^"']+)["']\)/gu)].map(match => match[1]);
-  assert.deepEqual(imports, ['react']);
+  assert.deepEqual(imports, ['react', 'react-dom']);
   assert.ok(source.includes('"@local/dsh-global-prompts"'));
   assert.ok(source.includes('"X-DSH-Global-Prompts": "1"'));
   assert.ok(source.includes('credentials: "same-origin"'));
-  assert.ok(!/localStorage|dangerouslySetInnerHTML|document\.body|createRoot\(/u.test(source));
+  assert.ok(!/localStorage|dangerouslySetInnerHTML|createRoot\(/u.test(source));
+  // The per-Session popup is a body portal, like the host's own modals.
+  assert.ok(source.includes('ReactDOM.createPortal('));
+  assert.ok(source.includes('document.body'));
   // Markdown import: one shared pipeline for the picker and drag-and-drop.
   assert.ok(source.includes('async function importEntries(files)'));
   assert.ok(source.includes('onDragEnter') && source.includes('onDragOver') && source.includes('onDrop'));

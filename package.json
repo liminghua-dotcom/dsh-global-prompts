@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-global-prompts",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "description": "Profile-wide prompt library with per-workspace and per-session switches, a read-only system-prompt view, manual editing, and file or drag-and-drop Markdown import.",
   "type": "module",

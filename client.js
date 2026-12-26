@@ -641,26 +641,54 @@ window.__ModuleLoader__.load({
       }
       .dsh-global-prompts__session-panel {
         position: absolute;
-        top: calc(100% + 6px);
+        top: calc(100% + 8px);
         right: 0;
-        z-index: 40;
-        width: 300px;
-        max-width: min(300px, 78vw);
+        z-index: 1000;
+        width: 320px;
+        max-width: calc(100vw - 24px);
+        max-height: min(70vh, 520px);
+        overflow: auto;
         box-sizing: border-box;
         padding: 14px;
         border: 1px solid var(--dsw-alias-border-l1);
-        border-radius: 8px;
+        border-radius: 10px;
         background: var(--dsw-alias-bg-overlay);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, .22), 0 2px 6px rgba(0, 0, 0, .08);
         color: var(--dsw-alias-label-primary);
         font-size: 13px;
         line-height: 1.5;
+        text-align: left;
       }
       .dsh-global-prompts__session-head {
         display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+      .dsh-global-prompts__session-title {
+        display: flex;
         flex-direction: column;
         gap: 2px;
-        margin-bottom: 10px;
+        min-width: 0;
+      }
+      .dsh-global-prompts__session-close {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dsw-alias-label-secondary);
+        cursor: pointer;
+      }
+      .dsh-global-prompts__session-close:hover {
+        background: var(--dsw-alias-bg-layer-2);
+        color: var(--dsw-alias-label-primary);
       }
       .dsh-global-prompts__session-head .dsh-global-prompts__muted {
         margin: 0;
@@ -671,9 +699,12 @@ window.__ModuleLoader__.load({
         align-items: flex-start;
         gap: 8px;
         margin-bottom: 8px;
+        font-size: 13px;
+        line-height: 1.45;
       }
       .dsh-global-prompts__session-panel .dsh-global-prompts__check input {
         margin-top: 2px;
+        flex: none;
       }
       .dsh-global-prompts__session-prompts {
         display: flex;
@@ -1593,6 +1624,7 @@ window.__ModuleLoader__.load({
       const [confirmReset, setConfirmReset] = React.useState(false);
       const mounted = React.useRef(true);
       const root = React.useRef(null);
+      const trigger = React.useRef(null);
       const inFlight = React.useRef(false);
 
       React.useEffect(() => {
@@ -1685,7 +1717,9 @@ window.__ModuleLoader__.load({
       const label = t("sessionMenu");
 
       return h("div", { className: "dsh-global-prompts__session", ref: root },
+        h("style", { key: "styles" }, styles),
         h("button", {
+          ref: trigger,
           type: "button",
           className: "dsh-global-prompts__session-trigger",
           "aria-label": label,
@@ -1697,12 +1731,22 @@ window.__ModuleLoader__.load({
         open ? h("div", {
           className: "dsh-global-prompts__session-panel",
           role: "dialog",
-          "aria-label": label
+          "aria-label": label,
+          style: panelStyle
         },
           h("div", { className: "dsh-global-prompts__session-head" },
-            h("strong", null, label),
-            h("span", { className: "dsh-global-prompts__muted" },
-              view && view.workspace ? view.workspace.title : t("noWorkspace"))
+            h("div", { className: "dsh-global-prompts__session-title" },
+              h("strong", null, label),
+              h("span", { className: "dsh-global-prompts__muted" },
+                view && view.workspace ? view.workspace.title : t("noWorkspace"))
+            ),
+            h("button", {
+              type: "button",
+              className: "dsh-global-prompts__session-close",
+              "aria-label": t("close"),
+              title: t("close"),
+              onClick: () => { setOpen(false) }
+            }, "×")
           ),
           error ? h("p", { className: "dsh-global-prompts__session-error", role: "alert" }, error) : null,
           settings === undefined || draft === null
